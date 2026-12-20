@@ -1,13 +1,16 @@
 import { THUMB_DIMENSION } from './constants'
-import type { Card, CardInput, CardValue, IdentifiedCard, ListingDetails, PhotoResult, Profile, SharedUser, ValueMatch, ValueParallel } from './types'
+import type { Card, CardInput, CardValue, IdentifiedCard, ListingDetails, PhotoResult, Profile, SharedUser, ValueCard, ValueMatch, ValueParallel } from './types'
 import { optimizePhoto } from './utils'
 
 export class ApiError extends Error {
   status: number
+  /** The whole error response, for routes that send more than a message. */
+  data: Record<string, unknown>
 
-  constructor(message: string, status: number) {
+  constructor(message: string, status: number, data: Record<string, unknown> = {}) {
     super(message)
     this.status = status
+    this.data = data
   }
 }
 
@@ -18,7 +21,7 @@ const request = async <T>(path: string, init: RequestInit = {}): Promise<T> => {
     headers: init.body && !(init.body instanceof Blob) ? { 'Content-Type': 'application/json', ...init.headers } : init.headers,
   })
   const data = (await res.json().catch(() => ({}))) as T & { error?: string }
-  if (!res.ok) throw new ApiError(data.error ?? 'Something went wrong', res.status)
+  if (!res.ok) throw new ApiError(data.error ?? 'Something went wrong', res.status, data as Record<string, unknown>)
   return data
 }
 
@@ -66,6 +69,9 @@ export const api = {
   /** Recent sales and estimated values for a CardSight card; parallel is a parallel's id, or null for the base card. */
   cardValue: (cardId: string, parallel: string | null) =>
     request<CardValue>(`/api/value/${cardId}${parallel ? `?parallel=${parallel}` : ''}`),
+  /** Cards in CardSight's catalog matching a typed search. */
+  searchValueCards: (query: string) =>
+    request<{ cards: ValueCard[] }>(`/api/value/search?q=${encodeURIComponent(query)}`),
   /** Every parallel of a CardSight card. */
   cardParallels: (cardId: string) => request<{ parallels: ValueParallel[] }>(`/api/value/${cardId}/parallels`),
 

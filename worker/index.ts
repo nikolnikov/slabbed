@@ -712,6 +712,16 @@ const cardsight = async <T>(env: Env, path: string, init: RequestInit = {}): Pro
   throw new HttpError(502, "Couldn't reach CardSight. Try again shortly.")
 }
 
+const gradingSummary = (grading: CardsightDetection['grading']) =>
+  grading
+    ? {
+        company: grading.company.name,
+        grade: grading.grade?.value ?? null,
+        condition: grading.grade?.condition ?? null,
+        certNumber: grading.certNumber ?? null,
+      }
+    : null
+
 const cardsightCardSummary = (card: CardsightCard) => ({
   id: card.id!,
   name: card.name ?? null,
@@ -748,9 +758,9 @@ type CatalogSearchResult = {
   cardNumber?: string
 }
 
-/** Cards in CardSight's catalog matching a slab label's text, best match first. */
-const searchCatalogByLabel = async (env: Env, labelText: string[]): Promise<CardsightCard[]> => {
-  const query = new URLSearchParams({ q: labelText.join(' ').replace(/#/g, ' '), type: 'card', take: '10' })
+/** Cards in CardSight's catalog matching free text (e.g. "1982 topps walter payton 303"), best first. */
+const searchCatalog = async (env: Env, text: string, take = 10): Promise<CardsightCard[]> => {
+  const query = new URLSearchParams({ q: text.replace(/#/g, ' '), type: 'card', take: String(take) })
   const { results } = await cardsight<{ results?: CatalogSearchResult[] }>(env, `/v1/catalog/search?${query}`)
   return (results ?? [])
     .filter((r) => r.type === 'card' && r.id)
@@ -1248,7 +1258,7 @@ const routes: [method: string, pattern: RegExp, handler: Handler][] = [
         // The photo matched no card, but a slab label can still be looked up in the catalog. Only
         // cards whose player is on the label count, and the label's card number decides between them.
         const found = grading?.labelText
-          ? await searchCatalogByLabel(env, grading.labelText).catch((error) => {
+          ? await searchCatalog(env, grading.labelText.join(' ')).catch((error) => {
               console.error('CardSight catalog search failed', error)
               return []
             })
@@ -1273,14 +1283,20 @@ const routes: [method: string, pattern: RegExp, handler: Handler][] = [
             })),
           })
         )
-        // CardSight may still know the set, which helps to say.
+        // CardSight may still know the set, which helps to say. The app then offers a catalog
+        // search, started from the slab label's text when there is one (the app reads a raw card
+        // itself, so this answer isn't held up by it).
         const set = detections.find((d) => d.card.releaseName)?.card
         const setName = set ? [set.year, set.releaseName].filter(Boolean).join(' ') : null
-        throw new HttpError(
-          404,
-          setName
-            ? `CardSight recognized ${setName} but not the exact card. Try a clearer, closer photo.`
-            : "Couldn't find that card. Try a clearer, closer photo."
+        return jsonResponse(
+          {
+            error: setName
+              ? `CardSight recognized ${setName} but not the exact card. Search for it below.`
+              : "Couldn't recognize that card. Search for it below.",
+            query: grading?.labelText?.length ? grading.labelText.join(' ').replace(/#/g, '').replace(/\s+/g, ' ').trim() : setName,
+            grading: gradingSummary(grading),
+          },
+          404
         )
       }
 
@@ -1314,15 +1330,19 @@ const routes: [method: string, pattern: RegExp, handler: Handler][] = [
         parallels,
         parallel,
         alternatives: candidates.filter((c) => c.id !== card.id).slice(0, 5).map(cardsightCardSummary),
-        grading: grading
-          ? {
-              company: grading.company.name,
-              grade: grading.grade?.value ?? null,
-              condition: grading.grade?.condition ?? null,
-              certNumber: grading.certNumber ?? null,
-            }
-          : null,
+        grading: gradingSummary(grading),
       })
+    },
+  ],
+  [
+    // Cards in CardSight's catalog for a typed search, for when a photo can't be matched.
+    'GET',
+    /^\/api\/value\/search$/,
+    async ({ request, env, url }) => {
+      await requireUserId(request, env)
+      const q = text(url.searchParams.get('q'), 200)
+      if (!q || q.length < 2) return jsonResponse({ cards: [] })
+      return jsonResponse({ cards: (await searchCatalog(env, q, 20)).map(cardsightCardSummary) })
     },
   ],
   [

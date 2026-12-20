@@ -1,7 +1,9 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import type { FormEvent } from 'react'
 import { ApiError, api } from '../api'
-import { SparkleIcon } from '../icons'
+import { SearchIcon, SparkleIcon } from '../icons'
 import type { CardValue, PhotoValue, ValueCard, ValueGroup, ValueMatch, ValueParallel } from '../types'
+import { blobToDataUrl } from '../utils'
 import { PhotoCropper } from './PhotoCropper'
 import type { CropShape } from './PhotoCropper'
 import { PhotoInput } from './PhotoInput'
@@ -37,6 +39,25 @@ export function ValueCheck() {
   const [cropShape, setCropShape] = useState<CropShape>('slab')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+
+  // Searching CardSight's catalog by name, when a photo can't be matched (or instead of one).
+  const [search, setSearch] = useState<{
+    query: string
+    /** null until searched; the query they answer, so typing doesn't show stale results as current. */
+    results: { query: string; cards: ValueCard[] } | null
+    loading: boolean
+    /** True while the AI reads the photo for a query to start from. */
+    reading: boolean
+    error: string | null
+    /** A slab's grade read off the photo, kept for the card picked from the results. */
+    grading: ValueMatch['grading']
+  } | null>(null)
+
+  // The latest search state, for the photo read that finishes after the user may have typed.
+  const searchRef = useRef(search)
+  useEffect(() => {
+    searchRef.current = search
+  })
 
   const [match, setMatch] = useState<ValueMatch | null>(null)
   // The card being priced: the match, or an alternative picked instead.
@@ -92,10 +113,66 @@ export function ValueCheck() {
       setParallel(result.parallel)
       setAltParallels({})
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Couldn't identify the card")
+      // Not recognized: search for it instead, starting from what could be read off the card.
+      if (err instanceof ApiError && err.status === 404) {
+        const query = typeof err.data.query === 'string' ? err.data.query : ''
+        const grading = (err.data.grading as ValueMatch['grading'] | undefined) ?? null
+        setError(err.message)
+        setSearch({ query, results: null, loading: false, reading: !query, error: null, grading })
+        if (query) void runSearch(query, grading)
+        else void suggestFromPhoto(photo.blob, grading)
+      } else {
+        setError(err instanceof ApiError ? err.message : "Couldn't identify the card")
+      }
     } finally {
       setBusy(false)
     }
+  }
+
+  // Reads the player, set, year and number off the photo (slow: often 10s or more) and searches
+  // for them, unless something has been typed in the meantime.
+  const suggestFromPhoto = async (photoBlob: Blob, grading: ValueMatch['grading']) => {
+    const read = await blobToDataUrl(photoBlob)
+      .then((url) => api.identifyCard([url]))
+      .then(({ card }) => (card.player ? [card.year, card.brand, card.player, card.cardNumber].filter(Boolean).join(' ') : ''))
+      .catch(() => '')
+    const now = searchRef.current
+    // Gone (they went back) or typed in: leave it alone.
+    if (!now?.reading || now.query !== '') return setSearch((prev) => prev && { ...prev, reading: false })
+    if (read) void runSearch(read, grading)
+    else setSearch((prev) => prev && { ...prev, reading: false })
+  }
+
+  const runSearch = async (query: string, grading: ValueMatch['grading']) => {
+    setSearch({ query, results: null, loading: true, reading: false, error: null, grading })
+    try {
+      const { cards } = await api.searchValueCards(query)
+      setSearch((prev) => prev && { ...prev, results: { query, cards }, loading: false })
+    } catch (err) {
+      setSearch((prev) => prev && { ...prev, loading: false, error: err instanceof ApiError ? err.message : "Couldn't search" })
+    }
+  }
+
+  const submitSearch = (event: FormEvent) => {
+    event.preventDefault()
+    if (search && search.query.trim().length >= 2) void runSearch(search.query.trim(), search.grading)
+  }
+
+  // A card picked from the search results is priced like a photo match, with its parallels to pick from.
+  const pickResult = async (picked: ValueCard) => {
+    const grading = search?.grading ?? null
+    setBusy(true)
+    const parallels = await api.cardParallels(picked.id).then(
+      (result) => result.parallels,
+      () => [] as ValueParallel[]
+    )
+    setMatch({ confidence: 'High', matchedLabel: false, card: picked, parallels, parallel: null, alternatives: [], grading })
+    setCard(picked)
+    setParallel(null)
+    setAltParallels({})
+    setSearch(null)
+    setError(null)
+    setBusy(false)
   }
 
   const startOver = () => {
@@ -105,6 +182,7 @@ export function ValueCheck() {
     setView('value')
     setPhoto(null)
     setError(null)
+    setSearch(null)
   }
 
   if (busy) {
@@ -116,6 +194,60 @@ export function ValueCheck() {
         <div className="add-card__busy">
           <Spinner label="Identifying card…" />
           <p>Identifying card…</p>
+        </div>
+      </section>
+    )
+  }
+
+  if (search && (!match || !card)) {
+    return (
+      <section className="add-card value-check">
+        <h1 className="page-title">Card value</h1>
+        {error && <p className="notice">{error}</p>}
+        <form className="value-check__search" onSubmit={submitSearch}>
+          <label className="field">
+            <span className="field__label">Search for the card</span>
+            <input
+              className="field__input"
+              type="search"
+              placeholder={search.reading ? 'Reading the card…' : 'e.g. 2016 Donruss Randall Cunningham'}
+              value={search.query}
+              onChange={(event) => setSearch({ ...search, query: event.target.value, reading: false })}
+              autoFocus={!search.query}
+            />
+          </label>
+          <button type="submit" className="button button--primary" disabled={search.query.trim().length < 2 || search.loading}>
+            <SearchIcon /> Search
+          </button>
+        </form>
+        <p className="muted value-check__search-hint">
+          {search.reading
+            ? 'Reading the card to fill this in…'
+            : 'Player plus the year, set or card number works best.'}
+        </p>
+
+        {search.loading && <Spinner label="Searching…" />}
+        {search.error && <p className="notice notice--error" role="alert">{search.error}</p>}
+        {!search.loading && search.results && search.results.cards.length === 0 && (
+          <p className="muted">No cards found for "{search.results.query}". Try fewer words, or add the year or set.</p>
+        )}
+        {!search.loading && search.results && search.results.cards.length > 0 && (
+          <ul className="value-check__results">
+            {search.results.cards.map((result) => (
+              <li key={result.id}>
+                <button type="button" className="value-check__result" onClick={() => pickResult(result)}>
+                  <span className="value-check__result-title">{cardTitle(result)}</span>
+                  {setLabel(result) && <span className="muted">{setLabel(result)}</span>}
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+
+        <div className="card-form__actions">
+          <button type="button" className="button button--ghost" onClick={startOver}>
+            Back
+          </button>
         </div>
       </section>
     )
@@ -135,6 +267,13 @@ export function ValueCheck() {
             <PhotoInput label="Card" value={photo} onChange={setPhoto} onOriginal={setCropping} />
           </div>
           <div className="card-form__actions">
+            <button
+              type="button"
+              className="button button--ghost"
+              onClick={() => setSearch({ query: '', results: null, loading: false, reading: false, error: null, grading: null })}
+            >
+              <SearchIcon /> Search by name
+            </button>
             <button type="button" className="button button--primary" disabled={!photo} onClick={identify}>
               <SparkleIcon /> Check value
             </button>
