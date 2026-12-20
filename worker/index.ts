@@ -8,6 +8,8 @@ export interface Env {
   EBAY_CLIENT_SECRET?: string
   /** Shared with eBay when registering the account deletion endpoint (32-80 chars). */
   EBAY_VERIFICATION_TOKEN?: string
+  /** CardSight AI key (X-API-Key) for card identification and sales-based values. */
+  CARDSIGHT_API_KEY?: string
 }
 
 type UserRow = {
@@ -639,6 +641,131 @@ const assertCertNotDuplicate = async (fields: CardFields, userId: string, env: E
   if (existing) throw new HttpError(409, `Cert #${fields.cert_number} is already in your ${fields.list}`)
 }
 
+// --- Card value (CardSight AI) ---
+// CardSight's terms allow querying live but not building a copy of their data, so nothing here
+// is stored: each value check asks again.
+
+const CARDSIGHT_API_BASE = 'https://api.cardsight.ai'
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+// How far back sales are fetched, and how many of the most recent sales the estimate uses.
+const VALUE_PERIOD = '1y'
+const ESTIMATE_SALES = 10
+const SALES_SHOWN = 15
+
+type CardsightCard = {
+  id?: string
+  year?: string
+  manufacturer?: string
+  releaseName?: string
+  setName?: string
+  name?: string
+  number?: string
+  numberedTo?: number
+  attributes?: string[]
+  parallelSuggestions?: { id: string; name: string; numberedTo?: number; confidence?: 'High' | 'Medium' | 'Low' }[]
+  suggestions?: CardsightCard[]
+}
+
+type CardsightDetection = {
+  confidence: 'High' | 'Medium' | 'Low'
+  card: CardsightCard
+  grading?: {
+    company: { name: string }
+    grade?: { value?: string; condition?: string }
+    certNumber?: string
+    /** The label's card lines (year and set, player, parallel), as read. */
+    labelText?: string[]
+  }
+  zIndex?: number
+}
+
+type ValueParallel = { id: string; name: string; numberedTo: number | null; confidence: 'High' | 'Medium' | 'Low' | null }
+
+type CardsightSale = {
+  title?: string | null
+  price: number
+  date?: string | null
+  source: string
+  listing_type?: 'auction' | 'fixed' | null
+  url?: string | null
+}
+
+type CardsightPricing = {
+  card: { card_id: string; name: string; number?: string | null; set: { name: string; year: string; release: string }; parallel?: { name: string } | null }
+  raw: { records: CardsightSale[] }
+  graded: { company_name: string; grades: { grade_value: string; records: CardsightSale[] }[] }[]
+  messages?: { type: string; message: string }[]
+}
+
+const cardsight = async <T>(env: Env, path: string, init: RequestInit = {}): Promise<T> => {
+  if (!env.CARDSIGHT_API_KEY) throw new HttpError(503, "Card values aren't set up yet (missing CARDSIGHT_API_KEY)")
+  const res = await fetch(`${CARDSIGHT_API_BASE}${path}`, {
+    ...init,
+    headers: { ...OUTBOUND_HEADERS, 'X-API-Key': env.CARDSIGHT_API_KEY, ...init.headers },
+  })
+  if (res.ok) return res.json<T>()
+  const body = await res.text()
+  console.error(`CardSight ${path} failed: ${res.status} ${body.slice(0, 500)}`)
+  if (res.status === 429) throw new HttpError(429, 'Too many value checks right now. Try again in a minute.')
+  if (res.status === 401 || res.status === 403) throw new HttpError(502, 'The CardSight API key was rejected')
+  if (res.status === 404) throw new HttpError(404, "CardSight doesn't have that card")
+  throw new HttpError(502, "Couldn't reach CardSight. Try again shortly.")
+}
+
+const cardsightCardSummary = (card: CardsightCard) => ({
+  id: card.id!,
+  name: card.name ?? null,
+  number: card.number ?? null,
+  year: card.year ?? null,
+  manufacturer: card.manufacturer ?? null,
+  releaseName: card.releaseName ?? null,
+  setName: card.setName ?? null,
+  numberedTo: card.numberedTo ?? null,
+  attributes: card.attributes ?? [],
+})
+
+// Lowercase words without accents or punctuation, padded so a phrase only matches whole words.
+const labelWords = (value: string) =>
+  ` ${value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()} `
+
+/** Every parallel of a card, from CardSight's catalog. */
+const catalogParallels = async (env: Env, cardId: string): Promise<ValueParallel[]> => {
+  const card = await cardsight<{ parallels?: { id: string; name: string; numberedTo?: number }[] }>(
+    env,
+    `/v1/catalog/cards/${cardId}`
+  )
+  return (card.parallels ?? []).map((p) => ({ id: p.id, name: p.name, numberedTo: p.numberedTo ?? null, confidence: null }))
+}
+
+const median = (values: number[]): number | null => {
+  if (values.length === 0) return null
+  const sorted = [...values].sort((a, b) => a - b)
+  const mid = Math.floor(sorted.length / 2)
+  return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2
+}
+
+// One row of the value table (raw, or one grader + grade): an estimate from recent sold prices.
+// Buy It Now records are asking prices, not sales, so only their lowest is reported.
+const summarizeSales = (records: CardsightSale[]) => {
+  const byNewest = [...records].sort((a, b) => (b.date ?? '').localeCompare(a.date ?? ''))
+  const sold = byNewest.filter((record) => record.listing_type === 'auction')
+  const asks = byNewest.filter((record) => record.listing_type === 'fixed').map((record) => record.price)
+  const recent = sold.slice(0, ESTIMATE_SALES)
+  return {
+    estimate: median(recent.map((sale) => sale.price)),
+    estimateFrom: recent.length,
+    soldCount: sold.length,
+    lowestAsk: asks.length ? Math.min(...asks) : null,
+    sales: sold.slice(0, SALES_SHOWN).map((sale) => ({
+      title: sale.title ?? null,
+      price: sale.price,
+      date: sale.date ?? null,
+      source: sale.source,
+      url: sale.url && /^https:\/\//.test(sale.url) ? sale.url : null,
+    })),
+  }
+}
+
 // --- Routes ---
 
 type Handler = (ctx: {
@@ -1043,6 +1170,135 @@ const routes: [method: string, pattern: RegExp, handler: Handler][] = [
       }
       if (lastError instanceof HttpError) throw lastError
       throw new HttpError(502, "Couldn't identify the card. Try a clearer photo or enter it manually.")
+    },
+  ],
+  [
+    // A card photo (WebP or JPEG body) matched to CardSight's catalog, for looking up its value.
+    'POST',
+    /^\/api\/value\/identify$/,
+    async ({ request, env }) => {
+      await requireUserId(request, env)
+      const data = await request.arrayBuffer()
+      if (data.byteLength > MAX_IMAGE_BYTES) throw new HttpError(400, 'Image is too large')
+      const contentType = sniffImageType(data)
+      if (!contentType) throw new HttpError(400, 'Upload must be a WebP or JPEG image')
+
+      const result = await cardsight<{ detections?: CardsightDetection[] }>(env, '/v1/identify/card', {
+        method: 'POST',
+        body: data,
+        headers: { 'Content-Type': contentType },
+      })
+      // The card nearest the camera, when more than one is in the photo.
+      const detection = (result.detections ?? [])
+        .filter((d) => d.card.id)
+        .sort((a, b) => (b.zIndex ?? 0) - (a.zIndex ?? 0))[0]
+      if (!detection) throw new HttpError(404, "Couldn't find that card. Try a clearer, closer photo.")
+
+      const { grading } = detection
+      // A slab's label names the card, which beats matching the photo: when the label names one of
+      // the possible cards and not the top match, that card is the one in the photo.
+      const label = grading?.labelText?.length ? labelWords(grading.labelText.join(' ')) : null
+      const candidates = [detection.card, ...(detection.card.suggestions ?? [])].filter(
+        (c, index, all) => c.id && all.findIndex((other) => other.id === c.id) === index
+      )
+      const onLabel = (c: CardsightCard) => !!label && !!c.name && label.includes(labelWords(c.name))
+      const card = candidates.find(onLabel) ?? detection.card
+      const isTopMatch = card.id === detection.card.id
+
+      // Parallels the photo suggests (the top match's only) first, then the rest from the catalog.
+      const suggested: ValueParallel[] = isTopMatch
+        ? (card.parallelSuggestions ?? []).map((p) => ({ id: p.id, name: p.name, numberedTo: p.numberedTo ?? null, confidence: p.confidence ?? null }))
+        : []
+      const catalog = await catalogParallels(env, card.id!).catch((error) => {
+        console.error('CardSight catalog parallels failed', error)
+        return []
+      })
+      const parallels = [...suggested, ...catalog.filter((p) => !suggested.some((s) => s.id === p.id))]
+      // Start on the parallel the label names (the longest name it contains, so "Orange Wave
+      // Refractor" beats "Refractor"), else a parallel the photo strongly suggests, else the base card.
+      // The set's own name is left out first, so a set like "Prizm" doesn't pass for a "Prizm" parallel.
+      const labelVariety = label && card.releaseName ? label.replace(labelWords(card.releaseName), ' ') : label
+      const labelParallel = labelVariety
+        ? parallels
+            .filter((p) => labelVariety.includes(labelWords(p.name)))
+            .sort((a, b) => b.name.length - a.name.length)[0]
+        : undefined
+      const parallel = labelParallel?.id ?? (suggested[0]?.confidence === 'High' ? suggested[0].id : null)
+
+      return jsonResponse({
+        confidence: detection.confidence,
+        matchedLabel: onLabel(card),
+        card: cardsightCardSummary(card),
+        parallels,
+        parallel,
+        alternatives: candidates.filter((c) => c.id !== card.id).slice(0, 5).map(cardsightCardSummary),
+        grading: grading
+          ? {
+              company: grading.company.name,
+              grade: grading.grade?.value ?? null,
+              condition: grading.grade?.condition ?? null,
+              certNumber: grading.certNumber ?? null,
+            }
+          : null,
+      })
+    },
+  ],
+  [
+    // Every parallel of a CardSight card, for picking one after choosing a different match.
+    'GET',
+    /^\/api\/value\/([0-9a-f-]{36})\/parallels$/,
+    async ({ request, env, params: [cardId] }) => {
+      await requireUserId(request, env)
+      if (!UUID_PATTERN.test(cardId)) throw new HttpError(400, 'Invalid card')
+      return jsonResponse({ parallels: await catalogParallels(env, cardId) })
+    },
+  ],
+  [
+    // Recent sales and an estimated value for a CardSight card: raw, and per grader and grade.
+    // ?parallel=<uuid> prices one parallel; without it, only the base card.
+    'GET',
+    /^\/api\/value\/([0-9a-f-]{36})$/,
+    async ({ request, env, url, params: [cardId] }) => {
+      await requireUserId(request, env)
+      if (!UUID_PATTERN.test(cardId)) throw new HttpError(400, 'Invalid card')
+      const parallel = url.searchParams.get('parallel')
+      if (parallel && !UUID_PATTERN.test(parallel)) throw new HttpError(400, 'Invalid parallel')
+
+      const query = new URLSearchParams({ period: VALUE_PERIOD, listing_type: 'both', parallel_id: parallel ?? 'null' })
+      const pricing = await cardsight<CardsightPricing>(env, `/v1/pricing/${cardId}?${query}`)
+
+      const graded = pricing.graded.flatMap((company) =>
+        company.grades.map((grade) => ({
+          grader: company.company_name,
+          grade: grade.grade_value,
+          ...summarizeSales(grade.records),
+        }))
+      )
+      // Grader A-Z, then best grade first; non-numeric grades (e.g. "AU", authentic) last.
+      const gradeRank = (grade: string) => (Number.isFinite(parseFloat(grade)) ? parseFloat(grade) : -1)
+      graded.sort((a, b) => a.grader.localeCompare(b.grader) || gradeRank(b.grade) - gradeRank(a.grade))
+      // CardSight caps a response at 500 listings, so a popular card's data starts later than the
+      // period asked for: report the oldest listing returned as where the data starts.
+      const dates = [pricing.raw.records, ...pricing.graded.flatMap((c) => c.grades.map((g) => g.records))]
+        .flat()
+        .map((record) => record.date)
+        .filter((date): date is string => !!date)
+        .sort()
+      for (const message of pricing.messages ?? []) console.log(`CardSight pricing ${cardId}: ${message.message}`)
+
+      return jsonResponse({
+        card: {
+          name: pricing.card.name,
+          number: pricing.card.number ?? null,
+          setName: pricing.card.set.name,
+          year: pricing.card.set.year,
+          releaseName: pricing.card.set.release,
+          parallel: pricing.card.parallel?.name ?? null,
+        },
+        since: dates[0] ?? null,
+        raw: summarizeSales(pricing.raw.records),
+        graded: graded.filter((group) => group.soldCount > 0 || group.lowestAsk !== null),
+      })
     },
   ],
   [

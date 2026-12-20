@@ -10,7 +10,7 @@ Runs as a Cloudflare Worker: the React app is served as static assets, and `/api
 
 ```sh
 npm install
-cp .dev.vars.example .dev.vars   # then fill in SESSION_SECRET and the eBay keys
+cp .dev.vars.example .dev.vars   # then fill in SESSION_SECRET, the eBay keys and CARDSIGHT_API_KEY
 npm run db:migrate               # create tables in the local D1 database
 npm run build                    # wrangler dev serves ./dist, so build once first
 npm run dev:api                  # Worker + local D1/R2 on :8787
@@ -29,6 +29,7 @@ npx wrangler secret put SESSION_SECRET  # any long random string, e.g. `openssl 
 npx wrangler secret put EBAY_CLIENT_ID      # production keyset from developer.ebay.com
 npx wrangler secret put EBAY_CLIENT_SECRET
 npx wrangler secret put EBAY_VERIFICATION_TOKEN # 32-80 chars, also entered in eBay's portal
+npx wrangler secret put CARDSIGHT_API_KEY   # from app.cardsight.ai, for the Value tab
 ```
 
 Then `npm run deploy`.

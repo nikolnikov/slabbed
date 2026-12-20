@@ -1,11 +1,12 @@
 import type { ReactNode } from 'react'
-import { GridIcon, PlusIcon, SettingsIcon, StarIcon, UsersIcon } from '../icons'
+import { GridIcon, PlusIcon, SettingsIcon, StarIcon, TagIcon, UsersIcon } from '../icons'
 import type { Tab } from '../types'
 
 const TABS: { key: Tab; label: string; icon: ReactNode }[] = [
   { key: 'collection', label: 'Collection', icon: <GridIcon /> },
   { key: 'wishlist', label: 'Wishlist', icon: <StarIcon /> },
   { key: 'add', label: 'Add', icon: <PlusIcon /> },
+  { key: 'value', label: 'Value', icon: <TagIcon /> },
   { key: 'friends', label: 'Friends', icon: <UsersIcon /> },
   { key: 'settings', label: 'Settings', icon: <SettingsIcon /> },
 ]

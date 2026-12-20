@@ -1,5 +1,5 @@
 export type CardList = 'collection' | 'wishlist'
-export type Tab = CardList | 'add' | 'friends' | 'settings'
+export type Tab = CardList | 'add' | 'value' | 'friends' | 'settings'
 export type AuthStatus = 'loading' | 'login' | 'register' | 'app'
 
 export type Profile = {
@@ -99,4 +99,54 @@ export type CardFilters = {
   grader: Grader | ''
   graded: GradedFilter
   sort: SortKey
+}
+
+/** A card in CardSight's catalog, as matched from a photo by /api/value/identify. */
+export type ValueCard = {
+  id: string
+  name: string | null
+  number: string | null
+  year: string | null
+  manufacturer: string | null
+  releaseName: string | null
+  setName: string | null
+  numberedTo: number | null
+  attributes: string[]
+}
+
+export type ValueParallel = { id: string; name: string; numberedTo: number | null; confidence: 'High' | 'Medium' | 'Low' | null }
+
+export type ValueMatch = {
+  confidence: 'High' | 'Medium' | 'Low'
+  /** True when the card is the one a slab label names. */
+  matchedLabel: boolean
+  card: ValueCard
+  /** The card's parallels: ones the photo suggests first (with a confidence), then the rest. */
+  parallels: ValueParallel[]
+  /** The parallel to start on (named on the label, or strongly suggested), or null for the base card. */
+  parallel: string | null
+  /** Other cards the photo might show. */
+  alternatives: ValueCard[]
+  /** What was read off the slab label, when the card is graded. */
+  grading: { company: string; grade: string | null; condition: string | null; certNumber: string | null } | null
+}
+
+export type ValueSale = { title: string | null; price: number; date: string | null; source: string; url: string | null }
+
+/** Value of the card raw, or at one grade: the median of its most recent sales. */
+export type ValueGroup = {
+  estimate: number | null
+  /** How many recent sales the estimate is the median of. */
+  estimateFrom: number
+  soldCount: number
+  lowestAsk: number | null
+  sales: ValueSale[]
+}
+
+export type CardValue = {
+  card: { name: string; number: string | null; setName: string; year: string; releaseName: string; parallel: string | null }
+  /** Date of the oldest listing the sales cover (up to a year back), or null when there are none. */
+  since: string | null
+  raw: ValueGroup
+  graded: (ValueGroup & { grader: string; grade: string })[]
 }

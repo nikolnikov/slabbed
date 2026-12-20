@@ -67,7 +67,6 @@ $tab-bar-height: 4rem;
   border-bottom: 1px solid $color-border;
 
   @include mobile {
-    justify-content: center;
     // 15px all round, plus the iOS status bar height on top.
     padding: calc(15px + env(safe-area-inset-top)) 15px 15px;
   }
@@ -201,12 +200,30 @@ $tab-bar-height: 4rem;
   }
 }
 
-// Settings shows the user's avatar instead of an icon and label.
+// Settings shows the user's avatar instead of an icon and label. On phones it moves out of the
+// tab bar to the header's right edge (.app__avatar-button).
 .tabs__tab--settings {
   padding: 0.3rem;
 
   @include mobile {
-    padding: 0.4rem 0;
+    display: none;
+  }
+}
+
+.app__avatar-button {
+  margin-left: auto;
+  padding: 0;
+  background: none;
+  border: none;
+  border-radius: 50%;
+  cursor: pointer;
+
+  &--active .tabs__avatar {
+    box-shadow: 0 0 0 2px $color-accent;
+  }
+
+  @include desktop {
+    display: none;
   }
 }
 
@@ -1725,4 +1742,214 @@ select.field__input {
   > .card-list-empty {
     align-self: center;
   }
+}
+
+// --- Card value ---
+
+// One photo, centered at the width of one column of the add flow's front/back pair.
+.value-check__photo {
+  grid-template-columns: minmax(0, calc(50% - 0.5rem));
+  justify-content: center;
+}
+
+.value-check {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+
+  .page-title {
+    margin-bottom: 0;
+  }
+}
+
+.value-check__card {
+  display: flex;
+  gap: 1rem;
+  align-items: flex-start;
+}
+
+.value-check__thumb {
+  flex: 0 0 5.5rem;
+  width: 5.5rem;
+  border-radius: 0.4rem;
+  object-fit: contain;
+}
+
+.value-check__identity {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  min-width: 0;
+
+  p {
+    margin: 0;
+  }
+}
+
+.value-check__title {
+  margin: 0;
+  font-size: 1.1rem;
+  font-weight: 700;
+}
+
+.value-check__tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+
+  &:empty {
+    display: none;
+  }
+}
+
+.value-check__tag {
+  padding: 0.15rem 0.55rem;
+  background: $color-surface-raised;
+  border: 1px solid $color-border;
+  border-radius: 999px;
+  font-size: 0.8rem;
+  font-weight: 600;
+
+  &--grade {
+    border-color: rgba($color-gem, 0.5);
+    color: $color-gem;
+  }
+}
+
+.value-check__parallel {
+  flex: none;
+}
+
+.value-check__tabs {
+  margin-bottom: 0;
+}
+
+.value-check__estimate {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  padding: 1rem 1.1rem;
+  background: $color-surface;
+  border: 1px solid $color-border;
+  border-radius: $radius;
+}
+
+.value-check__estimate-label {
+  @extend .field__label;
+}
+
+.value-check__estimate-price {
+  font-size: 2rem;
+  font-weight: 800;
+}
+
+.value-check__table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.95rem;
+
+  th,
+  td {
+    padding: 0.55rem 0.75rem;
+    border-bottom: 1px solid $color-border;
+    text-align: left;
+  }
+
+  thead th {
+    @extend .field__label;
+  }
+
+  td {
+    font-variant-numeric: tabular-nums;
+  }
+
+  tbody tr {
+    cursor: pointer;
+
+    @include hover {
+      background: $color-surface;
+    }
+  }
+}
+
+.value-check__row--selected {
+  background: $color-surface-raised;
+
+  .value-check__row-button {
+    color: $color-accent;
+  }
+}
+
+.value-check__row-button {
+  padding: 0;
+  background: none;
+  border: none;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.value-check__sales {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.value-check__sale {
+  display: grid;
+  grid-template-columns: 5.5rem 1fr;
+  column-gap: 0.75rem;
+  row-gap: 0.15rem;
+  padding: 0.6rem 0;
+  border-bottom: 1px solid $color-border;
+}
+
+.value-check__sale-price {
+  grid-row: 1 / span 2;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.value-check__sale-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+
+  a {
+    color: $color-text;
+  }
+}
+
+.value-check__sale-meta {
+  font-size: 0.8rem;
+}
+
+.value-check__alternatives {
+  summary {
+    color: $color-muted;
+    cursor: pointer;
+  }
+
+  ul {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.25rem;
+    margin: 0.5rem 0 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .button {
+    text-align: left;
+  }
+}
+
+.value-check__source {
+  margin: 0;
+  font-size: 0.8rem;
 }

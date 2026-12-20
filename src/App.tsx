@@ -12,6 +12,7 @@ import { LoginScreen } from './components/LoginScreen'
 import { SettingsTab } from './components/SettingsTab'
 import { Spinner } from './components/Spinner'
 import { TabBar } from './components/TabBar'
+import { ValueCheck } from './components/ValueCheck'
 import type { AuthStatus, Card, CardList as CardListKey, Profile, Tab } from './types'
 import { watchForUpdates } from './updates'
 
@@ -32,9 +33,11 @@ function App() {
   // A card being edited takes over the page, like the add-card screen.
   const [editingCardId, setEditingCardId] = useState<string | null>(null)
 
-  // Picking up a new deploy reloads the page, so never do it while a card is being added or
-  // edited (taking a photo briefly backgrounds the app); it waits for the next close/reopen.
-  const canReload = useEffectEvent(() => activeTab !== 'add' && openCardId === null && editingCardId === null)
+  // Picking up a new deploy reloads the page, so never do it while a card is being added, edited
+  // or valued (taking a photo briefly backgrounds the app); it waits for the next close/reopen.
+  const canReload = useEffectEvent(
+    () => activeTab !== 'add' && activeTab !== 'value' && openCardId === null && editingCardId === null
+  )
   useEffect(() => watchForUpdates(canReload), [])
 
   useEffect(() => {
@@ -187,6 +190,18 @@ function App() {
           onChange={changeTab}
           avatar={profile && <Avatar name={profile.name} src={imageUrl(profile.avatarImage)} className="tabs__avatar" />}
         />
+        {/* Phones show Settings as the avatar at the header's right, outside the tab bar. */}
+        {profile && (
+          <button
+            type="button"
+            className={`app__avatar-button${activeTab === 'settings' ? ' app__avatar-button--active' : ''}`}
+            aria-current={activeTab === 'settings' ? 'page' : undefined}
+            onClick={() => changeTab('settings')}
+          >
+            <Avatar name={profile.name} src={imageUrl(profile.avatarImage)} className="tabs__avatar" />
+            <span className="visually-hidden">Settings</span>
+          </button>
+        )}
       </header>
 
       <div className="app__content">
@@ -211,6 +226,7 @@ function App() {
             onCancel={() => changeTab(addList ?? 'collection')}
           />
         )}
+        {activeTab === 'value' && <ValueCheck />}
         {activeTab === 'friends' && <FriendsTab />}
         {activeTab === 'settings' && profile && (
           <SettingsTab

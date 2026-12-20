@@ -1,5 +1,5 @@
 import { THUMB_DIMENSION } from './constants'
-import type { Card, CardInput, IdentifiedCard, ListingDetails, PhotoResult, Profile, SharedUser } from './types'
+import type { Card, CardInput, CardValue, IdentifiedCard, ListingDetails, PhotoResult, Profile, SharedUser, ValueMatch, ValueParallel } from './types'
 import { optimizePhoto } from './utils'
 
 export class ApiError extends Error {
@@ -59,6 +59,15 @@ export const api = {
     if (!res.ok) throw new ApiError("Couldn't download that photo", res.status)
     return res.blob()
   },
+
+  /** Matches a card photo to CardSight's catalog. */
+  identifyForValue: (photo: Blob) =>
+    request<ValueMatch>('/api/value/identify', { method: 'POST', body: photo, headers: { 'Content-Type': photo.type } }),
+  /** Recent sales and estimated values for a CardSight card; parallel is a parallel's id, or null for the base card. */
+  cardValue: (cardId: string, parallel: string | null) =>
+    request<CardValue>(`/api/value/${cardId}${parallel ? `?parallel=${parallel}` : ''}`),
+  /** Every parallel of a CardSight card. */
+  cardParallels: (cardId: string) => request<{ parallels: ValueParallel[] }>(`/api/value/${cardId}/parallels`),
 
   searchUsers: (query: string) => request<{ users: SharedUser[] }>(`/api/users/search?q=${encodeURIComponent(query)}`),
   getShared: (userId: string) => request<{ user: SharedUser; cards: Card[] }>(`/api/users/${userId}/shared`),
