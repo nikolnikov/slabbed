@@ -756,11 +756,21 @@ type CatalogSearchResult = {
   releaseName?: string
   manufacturerName?: string
   cardNumber?: string
+  /** Set when the result is one parallel of the card (the id is still the card's). */
+  parallelName?: string
+  numberedTo?: number
 }
 
 /** Cards in CardSight's catalog matching free text (e.g. "1982 topps walter payton 303"), best first. */
-const searchCatalog = async (env: Env, text: string, take = 10): Promise<CardsightCard[]> => {
-  const query = new URLSearchParams({ q: text.replace(/#/g, ' '), type: 'card', take: String(take) })
+const searchCatalog = async (env: Env, text: string, take = 10): Promise<(CardsightCard & { parallelName?: string })[]> => {
+  // A serial number like "046/100" becomes "/100", CardSight's filter for parallels numbered to
+  // 100; left as is, it matches nothing.
+  const q = text
+    .replace(/#/g, ' ')
+    .replace(/\b\d+\s*\/\s*(\d+)\b/g, ' /$1')
+    .replace(/\s+/g, ' ')
+    .trim()
+  const query = new URLSearchParams({ q, type: 'card', take: String(take) })
   const { results } = await cardsight<{ results?: CatalogSearchResult[] }>(env, `/v1/catalog/search?${query}`)
   return (results ?? [])
     .filter((r) => r.type === 'card' && r.id)
@@ -772,6 +782,8 @@ const searchCatalog = async (env: Env, text: string, take = 10): Promise<Cardsig
       releaseName: r.releaseName,
       manufacturer: r.manufacturerName,
       number: r.cardNumber,
+      numberedTo: r.numberedTo,
+      parallelName: r.parallelName,
     }))
 }
 
@@ -1342,7 +1354,8 @@ const routes: [method: string, pattern: RegExp, handler: Handler][] = [
       await requireUserId(request, env)
       const q = text(url.searchParams.get('q'), 200)
       if (!q || q.length < 2) return jsonResponse({ cards: [] })
-      return jsonResponse({ cards: (await searchCatalog(env, q, 20)).map(cardsightCardSummary) })
+      const cards = await searchCatalog(env, q, 20)
+      return jsonResponse({ cards: cards.map((card) => ({ ...cardsightCardSummary(card), parallelName: card.parallelName ?? null })) })
     },
   ],
   [

@@ -112,6 +112,8 @@ export type ValueCard = {
   setName: string | null
   numberedTo: number | null
   attributes: string[]
+  /** For a search result that is one parallel of the card, that parallel's name. */
+  parallelName?: string | null
 }
 
 export type ValueParallel = { id: string; name: string; numberedTo: number | null; confidence: 'High' | 'Medium' | 'Low' | null }

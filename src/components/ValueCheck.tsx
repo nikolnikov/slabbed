@@ -166,9 +166,15 @@ export function ValueCheck() {
       (result) => result.parallels,
       () => [] as ValueParallel[]
     )
-    setMatch({ confidence: 'High', matchedLabel: false, card: picked, parallels, parallel: null, alternatives: [], grading })
-    setCard(picked)
-    setParallel(null)
+    // A result that is one parallel of the card starts on that parallel.
+    const pickedParallel = picked.parallelName
+      ? (parallels.find((p) => p.name.toLowerCase() === picked.parallelName!.toLowerCase())?.id ?? null)
+      : null
+    // A parallel result's numbering is the parallel's, which the parallel picker shows instead.
+    const card = { ...picked, parallelName: null, numberedTo: picked.parallelName ? null : picked.numberedTo }
+    setMatch({ confidence: 'High', matchedLabel: false, card, parallels, parallel: pickedParallel, alternatives: [], grading })
+    setCard(card)
+    setParallel(pickedParallel)
     setAltParallels({})
     setSearch(null)
     setError(null)
@@ -234,10 +240,19 @@ export function ValueCheck() {
         {!search.loading && search.results && search.results.cards.length > 0 && (
           <ul className="value-check__results">
             {search.results.cards.map((result) => (
-              <li key={result.id}>
+              <li key={`${result.id}:${result.parallelName ?? ''}`}>
                 <button type="button" className="value-check__result" onClick={() => pickResult(result)}>
                   <span className="value-check__result-title">{cardTitle(result)}</span>
-                  {setLabel(result) && <span className="muted">{setLabel(result)}</span>}
+                  {(setLabel(result) || result.parallelName) && (
+                    <span className="muted">
+                      {[
+                        setLabel(result),
+                        result.parallelName && `${result.parallelName}${result.numberedTo ? ` /${result.numberedTo}` : ''}`,
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </span>
+                  )}
                 </button>
               </li>
             ))}
