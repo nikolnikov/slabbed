@@ -737,6 +737,34 @@ const catalogParallels = async (env: Env, cardId: string): Promise<ValueParallel
   return (card.parallels ?? []).map((p) => ({ id: p.id, name: p.name, numberedTo: p.numberedTo ?? null, confidence: null }))
 }
 
+type CatalogSearchResult = {
+  type: string
+  id: string
+  name?: string
+  year?: string
+  setName?: string
+  releaseName?: string
+  manufacturerName?: string
+  cardNumber?: string
+}
+
+/** Cards in CardSight's catalog matching a slab label's text, best match first. */
+const searchCatalogByLabel = async (env: Env, labelText: string[]): Promise<CardsightCard[]> => {
+  const query = new URLSearchParams({ q: labelText.join(' ').replace(/#/g, ' '), type: 'card', take: '10' })
+  const { results } = await cardsight<{ results?: CatalogSearchResult[] }>(env, `/v1/catalog/search?${query}`)
+  return (results ?? [])
+    .filter((r) => r.type === 'card' && r.id)
+    .map((r) => ({
+      id: r.id,
+      name: r.name,
+      year: r.year,
+      setName: r.setName,
+      releaseName: r.releaseName,
+      manufacturer: r.manufacturerName,
+      number: r.cardNumber,
+    }))
+}
+
 const median = (values: number[]): number | null => {
   if (values.length === 0) return null
   const sorted = [...values].sort((a, b) => a - b)
@@ -1197,7 +1225,42 @@ const routes: [method: string, pattern: RegExp, handler: Handler][] = [
       const hasCard = (d: CardsightDetection) => !!d.card.id || !!d.card.suggestions?.some((s) => s.id)
       const detections = [...(result.detections ?? [])].sort((a, b) => (b.zIndex ?? 0) - (a.zIndex ?? 0))
       const detection = detections.find(hasCard)
-      if (!detection) {
+      // The slab label is read even when the card itself isn't matched.
+      const grading = (detection ?? detections.find((d) => d.grading?.labelText?.length))?.grading
+      const label = grading?.labelText?.length ? labelWords(grading.labelText.join(' ')) : null
+      const onLabel = (c: CardsightCard) => !!label && !!c.name && label.includes(labelWords(c.name))
+      const labelNumber = grading?.labelText?.join(' ').match(/#\s*([\w-]+)/)?.[1]?.toLowerCase()
+
+      let candidates: CardsightCard[]
+      let confidence: CardsightDetection['confidence']
+      let matchedLabel: boolean
+      if (detection) {
+        // A slab's label names the card, which beats matching the photo: when the label names one
+        // of the possible cards and not the top match, that card is the one in the photo.
+        candidates = [detection.card, ...(detection.card.suggestions ?? [])].filter(
+          (c, index, all) => c.id && all.findIndex((other) => other.id === c.id) === index
+        )
+        const named = candidates.find(onLabel)
+        if (named) candidates = [named, ...candidates.filter((c) => c !== named)]
+        confidence = detection.confidence
+        matchedLabel = !!named
+      } else {
+        // The photo matched no card, but a slab label can still be looked up in the catalog. Only
+        // cards whose player is on the label count, and the label's card number decides between them.
+        const found = grading?.labelText
+          ? await searchCatalogByLabel(env, grading.labelText).catch((error) => {
+              console.error('CardSight catalog search failed', error)
+              return []
+            })
+          : []
+        candidates = found.filter(onLabel)
+        const numbered = labelNumber ? candidates.find((c) => c.number?.toLowerCase() === labelNumber) : undefined
+        if (numbered) candidates = [numbered, ...candidates.filter((c) => c !== numbered)]
+        confidence = numbered ? 'High' : 'Medium'
+        matchedLabel = !!numbered
+      }
+
+      if (candidates.length === 0) {
         console.log(
           'CardSight found no exact card',
           JSON.stringify({
@@ -1221,16 +1284,8 @@ const routes: [method: string, pattern: RegExp, handler: Handler][] = [
         )
       }
 
-      const { grading } = detection
-      // A slab's label names the card, which beats matching the photo: when the label names one of
-      // the possible cards and not the top match, that card is the one in the photo.
-      const label = grading?.labelText?.length ? labelWords(grading.labelText.join(' ')) : null
-      const candidates = [detection.card, ...(detection.card.suggestions ?? [])].filter(
-        (c, index, all) => c.id && all.findIndex((other) => other.id === c.id) === index
-      )
-      const onLabel = (c: CardsightCard) => !!label && !!c.name && label.includes(labelWords(c.name))
-      const card = candidates.find(onLabel) ?? candidates[0]
-      const isTopMatch = card.id === detection.card.id
+      const card = candidates[0]
+      const isTopMatch = !!detection && card.id === detection.card.id
 
       // Parallels the photo suggests (the top match's only) first, then the rest from the catalog.
       const suggested: ValueParallel[] = isTopMatch
@@ -1253,8 +1308,8 @@ const routes: [method: string, pattern: RegExp, handler: Handler][] = [
       const parallel = labelParallel?.id ?? (suggested[0]?.confidence === 'High' ? suggested[0].id : null)
 
       return jsonResponse({
-        confidence: detection.confidence,
-        matchedLabel: onLabel(card),
+        confidence,
+        matchedLabel,
         card: cardsightCardSummary(card),
         parallels,
         parallel,
