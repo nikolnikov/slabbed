@@ -1183,16 +1183,43 @@ const routes: [method: string, pattern: RegExp, handler: Handler][] = [
       const contentType = sniffImageType(data)
       if (!contentType) throw new HttpError(400, 'Upload must be a WebP or JPEG image')
 
-      const result = await cardsight<{ detections?: CardsightDetection[] }>(env, '/v1/identify/card', {
+      const result = await cardsight<{
+        detections?: CardsightDetection[]
+        detectedCount?: number
+        messages?: { message: string }[]
+      }>(env, '/v1/identify/card', {
         method: 'POST',
         body: data,
         headers: { 'Content-Type': contentType },
       })
-      // The card nearest the camera, when more than one is in the photo.
-      const detection = (result.detections ?? [])
-        .filter((d) => d.card.id)
-        .sort((a, b) => (b.zIndex ?? 0) - (a.zIndex ?? 0))[0]
-      if (!detection) throw new HttpError(404, "Couldn't find that card. Try a clearer, closer photo.")
+      // The card nearest the camera, when more than one is in the photo. A detection counts when its
+      // top match or one of its alternatives is an exact card (a set-level match has no card id).
+      const hasCard = (d: CardsightDetection) => !!d.card.id || !!d.card.suggestions?.some((s) => s.id)
+      const detections = [...(result.detections ?? [])].sort((a, b) => (b.zIndex ?? 0) - (a.zIndex ?? 0))
+      const detection = detections.find(hasCard)
+      if (!detection) {
+        console.log(
+          'CardSight found no exact card',
+          JSON.stringify({
+            detectedCount: result.detectedCount,
+            messages: result.messages?.map((m) => m.message),
+            detections: detections.map((d) => ({
+              confidence: d.confidence,
+              card: { year: d.card.year, releaseName: d.card.releaseName, setName: d.card.setName, keys: Object.keys(d.card) },
+              grading: d.grading && { company: d.grading.company.name, labelText: d.grading.labelText },
+            })),
+          })
+        )
+        // CardSight may still know the set, which helps to say.
+        const set = detections.find((d) => d.card.releaseName)?.card
+        const setName = set ? [set.year, set.releaseName].filter(Boolean).join(' ') : null
+        throw new HttpError(
+          404,
+          setName
+            ? `CardSight recognized ${setName} but not the exact card. Try a clearer, closer photo.`
+            : "Couldn't find that card. Try a clearer, closer photo."
+        )
+      }
 
       const { grading } = detection
       // A slab's label names the card, which beats matching the photo: when the label names one of
@@ -1202,7 +1229,7 @@ const routes: [method: string, pattern: RegExp, handler: Handler][] = [
         (c, index, all) => c.id && all.findIndex((other) => other.id === c.id) === index
       )
       const onLabel = (c: CardsightCard) => !!label && !!c.name && label.includes(labelWords(c.name))
-      const card = candidates.find(onLabel) ?? detection.card
+      const card = candidates.find(onLabel) ?? candidates[0]
       const isTopMatch = card.id === detection.card.id
 
       // Parallels the photo suggests (the top match's only) first, then the rest from the catalog.
