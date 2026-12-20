@@ -113,14 +113,16 @@ export function ValueCheck() {
       setParallel(result.parallel)
       setAltParallels({})
     } catch (err) {
-      // Not recognized: search for it instead, starting from what could be read off the card.
+      // Not recognized: search for it instead. A slab's label text (from CardSight) is searched right
+      // away, while the app's AI reads the card for a fuller search (CardSight's label read can drop
+      // the card number or keep PSA's abbreviations, like "ARCH.RESV.").
       if (err instanceof ApiError && err.status === 404) {
         const query = typeof err.data.query === 'string' ? err.data.query : ''
         const grading = (err.data.grading as ValueMatch['grading'] | undefined) ?? null
         setError(err.message)
-        setSearch({ query, results: null, loading: false, reading: !query, error: null, grading })
-        if (query) void runSearch(query, grading)
-        else void suggestFromPhoto(photo.blob, grading)
+        setSearch({ query, results: null, loading: false, reading: true, error: null, grading })
+        if (query) void runSearch(query, grading, true)
+        void suggestFromPhoto(photo.blob, grading)
       } else {
         setError(err instanceof ApiError ? err.message : "Couldn't identify the card")
       }
@@ -129,27 +131,43 @@ export function ValueCheck() {
     }
   }
 
-  // Reads the player, set, year and number off the photo (slow: often 10s or more) and searches
-  // for them, unless something has been typed in the meantime.
+  // Reads the player, set, year and number off the photo (slow: often 10s or more) and searches for
+  // them, unless something was typed in the meantime.
   const suggestFromPhoto = async (photoBlob: Blob, grading: ValueMatch['grading']) => {
     const read = await blobToDataUrl(photoBlob)
       .then((url) => api.identifyCard([url]))
       .then(({ card }) => (card.player ? [card.year, card.brand, card.player, card.cardNumber].filter(Boolean).join(' ') : ''))
       .catch(() => '')
+    const doneReading = () => setSearch((prev) => prev && { ...prev, reading: false })
     const now = searchRef.current
     // Gone (they went back) or typed in: leave it alone.
-    if (!now?.reading || now.query !== '') return setSearch((prev) => prev && { ...prev, reading: false })
-    if (read) void runSearch(read, grading)
-    else setSearch((prev) => prev && { ...prev, reading: false })
+    if (!now?.reading) return
+    if (!read || read.toLowerCase() === now.query.toLowerCase()) return doneReading()
+    try {
+      const { cards } = await api.searchValueCards(read)
+      if (!searchRef.current?.reading) return
+      // Nothing found: keep the label search's results if it found any; otherwise show what the AI
+      // read, which is easier to edit than PSA's abbreviated label.
+      if (cards.length === 0 && searchRef.current.results?.cards.length) return doneReading()
+      setSearch((prev) => prev && { ...prev, query: read, results: { query: read, cards }, loading: false, reading: false, error: null, grading })
+    } catch {
+      doneReading()
+    }
   }
 
-  const runSearch = async (query: string, grading: ValueMatch['grading']) => {
-    setSearch({ query, results: null, loading: true, reading: false, error: null, grading })
+  // `keepReading` lets a slab label's search run while the AI is still reading the photo.
+  const runSearch = async (query: string, grading: ValueMatch['grading'], keepReading = false) => {
+    setSearch((prev) => ({ query, results: null, loading: true, reading: keepReading && !!prev?.reading, error: null, grading }))
     try {
       const { cards } = await api.searchValueCards(query)
-      setSearch((prev) => prev && { ...prev, results: { query, cards }, loading: false })
+      // Only if this is still the search shown (the AI's search may have replaced it).
+      setSearch((prev) => (prev && prev.query === query ? { ...prev, results: { query, cards }, loading: false } : prev))
     } catch (err) {
-      setSearch((prev) => prev && { ...prev, loading: false, error: err instanceof ApiError ? err.message : "Couldn't search" })
+      setSearch((prev) =>
+        prev && prev.query === query
+          ? { ...prev, loading: false, error: err instanceof ApiError ? err.message : "Couldn't search" }
+          : prev
+      )
     }
   }
 
@@ -228,7 +246,9 @@ export function ValueCheck() {
         </form>
         <p className="muted value-check__search-hint">
           {search.reading
-            ? 'Reading the card to fill this in…'
+            ? search.query
+              ? 'Reading the label for a closer match…'
+              : 'Reading the card to fill this in…'
             : 'Player plus the year, set or card number works best.'}
         </p>
 
