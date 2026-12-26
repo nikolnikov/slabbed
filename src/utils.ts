@@ -54,19 +54,45 @@ const encodeWebpInWasm = async (canvas: HTMLCanvasElement): Promise<Blob> => {
   return new Blob([data], { type: 'image/webp' })
 }
 
+/** Width and height of the box a `width` x `height` image fills once rotated by `degrees`. */
+export const rotatedSize = (width: number, height: number, degrees: number) => {
+  const radians = (degrees * Math.PI) / 180
+  // Rounded so quarter turns give exact sizes rather than e.g. 3000.0000000000005.
+  const cos = Math.abs(Math.round(Math.cos(radians) * 1e9) / 1e9)
+  const sin = Math.abs(Math.round(Math.sin(radians) * 1e9) / 1e9)
+  return { width: width * cos + height * sin, height: width * sin + height * cos }
+}
+
 /**
  * Scales a photo (or the cropped region of it) down to MAX_PHOTO_DIMENSION and re-encodes it as WebP.
+ * `rotation` (degrees clockwise) turns the photo first; the crop is then taken from the rotated
+ * photo's bounding box, and any of that box the photo doesn't cover comes out black.
  * Safari (every iPhone browser) can't encode WebP from a canvas and silently returns PNG from toBlob,
  * so there the bundled encoder takes over; JPEG is the last resort if that fails to load.
  */
-export const optimizePhoto = async (file: Blob, maxDimension = MAX_PHOTO_DIMENSION, crop?: CropRect): Promise<Blob> => {
+export const optimizePhoto = async (
+  file: Blob,
+  maxDimension = MAX_PHOTO_DIMENSION,
+  crop?: CropRect,
+  rotation = 0
+): Promise<Blob> => {
   const bitmap = await createImageBitmap(await toDecodablePhoto(file), { imageOrientation: 'from-image' })
-  const { x, y, width, height } = crop ?? { x: 0, y: 0, width: bitmap.width, height: bitmap.height }
+  const rotated = rotatedSize(bitmap.width, bitmap.height, rotation)
+  const { x, y, width, height } = crop ?? { x: 0, y: 0, ...rotated }
   const scale = Math.min(1, maxDimension / Math.max(width, height))
   const canvas = document.createElement('canvas')
   canvas.width = Math.round(width * scale)
   canvas.height = Math.round(height * scale)
-  canvas.getContext('2d')!.drawImage(bitmap, x, y, width, height, 0, 0, canvas.width, canvas.height)
+  const context = canvas.getContext('2d')!
+  if (rotation % 90 !== 0) {
+    context.fillStyle = '#000'
+    context.fillRect(0, 0, canvas.width, canvas.height)
+  }
+  // Maps the rotated photo's bounding box onto the canvas so the crop region fills it.
+  context.scale(canvas.width / width, canvas.height / height)
+  context.translate(rotated.width / 2 - x, rotated.height / 2 - y)
+  context.rotate((rotation * Math.PI) / 180)
+  context.drawImage(bitmap, -bitmap.width / 2, -bitmap.height / 2)
   bitmap.close()
 
   const webp = await canvasToBlob(canvas, 'image/webp', WEBP_QUALITY)

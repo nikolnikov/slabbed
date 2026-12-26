@@ -1466,6 +1466,20 @@ select.field__input {
   gap: 1rem;
 }
 
+.photo-cropper__toolbar {
+  display: flex;
+  gap: 0.5rem;
+
+  .segmented {
+    flex: 1;
+  }
+}
+
+// As tall as the shape picker beside it.
+.photo-cropper__rotate {
+  height: auto;
+}
+
 .photo-cropper__viewport {
   position: relative;
   height: min(60vh, 560px);
@@ -1564,7 +1578,8 @@ select.field__input {
   }
 }
 
-.photo-cropper__zoom {
+// Zoom and Straighten rows; the fixed label width lines the two sliders up.
+.photo-cropper__slider {
   display: flex;
   align-items: center;
   gap: 0.75rem;
@@ -1575,6 +1590,15 @@ select.field__input {
     // The slider gets every touch gesture, so dragging it never scrolls, zooms or selects.
     touch-action: none;
   }
+}
+
+.photo-cropper__slider-label {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.5rem;
+  width: 7.5rem;
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
 }
 
 .photo-cropper__hint {

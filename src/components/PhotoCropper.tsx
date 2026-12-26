@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { PointerEvent } from 'react'
-import { optimizePhoto } from '../utils'
+import { RotateIcon } from '../icons'
+import { optimizePhoto, rotatedSize } from '../utils'
 import type { CropRect } from '../utils'
 import { Modal } from './Modal'
 
@@ -19,6 +20,8 @@ const MAX_ZOOM = 6
 const MANUAL_FILL = 0.92
 // Smallest manual crop, in screen pixels.
 const MIN_CROP_PX = 40
+// The Straighten slider's range either way, in degrees; the 90° button covers bigger turns.
+const MAX_TILT = 45
 
 type Size = { width: number; height: number }
 type Point = { x: number; y: number }
@@ -56,6 +59,9 @@ export function PhotoCropper({ label, photo, shape, onShapeChange, onDone, onCan
   const [box, setBox] = useState<Size | null>(null)
   const [view, setView] = useState<View | null>(null)
   const [manual, setManual] = useState<Box>({ x: 0, y: 0, w: 1, h: 1 })
+  // Rotation (clockwise): quarter turns from the 90° button plus the Straighten slider's tilt.
+  const [quarterTurns, setQuarterTurns] = useState(0)
+  const [tilt, setTilt] = useState(0)
   const drag = useRef<{ edge: Edge | 'move'; x: number; y: number; start: Box } | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -71,21 +77,34 @@ export function PhotoCropper({ label, photo, shape, onShapeChange, onDone, onCan
   }, [])
 
   const isManual = shape === 'manual'
+  const rotation = quarterTurns * 90 + tilt
+  const radians = (rotation * Math.PI) / 180
+  const cos = Math.cos(radians)
+  const sin = Math.sin(radians)
+  // The rotated photo's bounding box: what Manual mode shows and crops, and the crop's coordinates.
+  const bounds = image && rotatedSize(image.width, image.height, rotation)
   const aspect = isManual ? 1 : ASPECT[shape]
   const frame: Size | null = box && {
     width: Math.min(box.height * FRAME_FILL, (box.width * FRAME_FILL) / aspect) * aspect,
     height: Math.min(box.height * FRAME_FILL, (box.width * FRAME_FILL) / aspect),
   }
-  const minScale = image && frame ? Math.max(frame.width / image.width, frame.height / image.height) : 1
+  // The frame as the photo sees it: turned the other way, measured along the photo's own edges by
+  // the box around it. Keeping that box on the photo keeps the frame clear of the rotated corners.
+  const frameOnPhoto: Size | null = frame && rotatedSize(frame.width, frame.height, rotation)
+  const minScale =
+    image && frameOnPhoto ? Math.max(frameOnPhoto.width / image.width, frameOnPhoto.height / image.height) : 1
 
   // Keeps the frame covered by the photo. Applied on every render, so switching to a different
-  // frame shape re-fits the photo without any extra bookkeeping.
+  // frame shape or rotation re-fits the photo without any extra bookkeeping.
   const fit = (next: View): View => {
-    if (!image || !frame) return next
+    if (!image || !frameOnPhoto) return next
     const scale = clamp(next.scale, minScale, minScale * MAX_ZOOM)
-    const maxX = (image.width * scale - frame.width) / 2
-    const maxY = (image.height * scale - frame.height) / 2
-    return { scale, x: clamp(next.x, -maxX, maxX), y: clamp(next.y, -maxY, maxY) }
+    // Clamps the offset along the photo's own (rotated) axes, then turns it back to the screen's.
+    const maxX = (image.width * scale - frameOnPhoto.width) / 2
+    const maxY = (image.height * scale - frameOnPhoto.height) / 2
+    const alongX = clamp(next.x * cos + next.y * sin, -maxX, maxX)
+    const alongY = clamp(-next.x * sin + next.y * cos, -maxY, maxY)
+    return { scale, x: alongX * cos - alongY * sin, y: alongX * sin + alongY * cos }
   }
 
   // Starts fully zoomed out (zoom slider at its minimum), the photo just covering the frame.
@@ -141,13 +160,13 @@ export function PhotoCropper({ label, photo, shape, onShapeChange, onDone, onCan
     pointers.current.delete(event.pointerId)
   }
 
-  // Manual mode: the whole photo, fitted inside the viewport.
+  // Manual mode: the whole (rotated) photo, fitted inside the viewport.
   const fitted =
-    image && box
+    bounds && box
       ? (() => {
-          const scale = Math.min(box.width / image.width, box.height / image.height) * MANUAL_FILL
-          const width = image.width * scale
-          const height = image.height * scale
+          const scale = Math.min(box.width / bounds.width, box.height / bounds.height) * MANUAL_FILL
+          const width = bounds.width * scale
+          const height = bounds.height * scale
           return { scale, width, height, left: (box.width - width) / 2, top: (box.height - height) / 2 }
         })()
       : null
@@ -197,46 +216,60 @@ export function PhotoCropper({ label, photo, shape, onShapeChange, onDone, onCan
     setBusy(true)
     setError(null)
     try {
-      onDone(await optimizePhoto(photo, undefined, crop))
+      onDone(await optimizePhoto(photo, undefined, crop, rotation))
     } catch {
       setError("Couldn't process that photo")
       setBusy(false)
     }
   }
 
-  // The frame sits in the viewport's center; map its edges back onto the photo's own pixels.
+  // The frame sits in the viewport's center; map its edges back onto the rotated photo's bounding
+  // box, in the photo's own pixels (the box shares the photo's center).
   const cropRect = (): CropRect | undefined => {
-    if (!image || !frame) return undefined
+    if (!bounds || !frame) return undefined
     if (isManual) {
-      return { x: manual.x * image.width, y: manual.y * image.height, width: manual.w * image.width, height: manual.h * image.height }
+      return { x: manual.x * bounds.width, y: manual.y * bounds.height, width: manual.w * bounds.width, height: manual.h * bounds.height }
     }
     const { scale, x, y } = current
     return {
-      x: image.width / 2 + (-frame.width / 2 - x) / scale,
-      y: image.height / 2 + (-frame.height / 2 - y) / scale,
+      x: bounds.width / 2 + (-frame.width / 2 - x) / scale,
+      y: bounds.height / 2 + (-frame.height / 2 - y) / scale,
       width: frame.width / scale,
       height: frame.height / scale,
     }
   }
 
   const imageTransform = isManual
-    ? `translate(-50%, -50%) scale(${fitted?.scale ?? 1})`
-    : `translate(-50%, -50%) translate(${current.x}px, ${current.y}px) scale(${current.scale})`
+    ? `translate(-50%, -50%) rotate(${rotation}deg) scale(${fitted?.scale ?? 1})`
+    : `translate(-50%, -50%) translate(${current.x}px, ${current.y}px) rotate(${rotation}deg) scale(${current.scale})`
+
+  const turn = () => {
+    setQuarterTurns((turns) => (turns + 1) % 4)
+    // The crop box is kept as fractions of the photo's bounding box, which a quarter turn reshapes.
+    setManual({ x: 0, y: 0, w: 1, h: 1 })
+  }
 
   const content = (
     <div className="photo-cropper">
-      <div className="segmented segmented--compact" role="group" aria-label="Crop shape">
-        {(['slab', 'card', 'manual'] as const).map((option) => (
-          <button
-            key={option}
-            type="button"
-            className={`segmented__option${shape === option ? ' segmented__option--active' : ''}`}
-            aria-pressed={shape === option}
-            onClick={() => onShapeChange(option)}
-          >
-            {SHAPE_LABELS[option]}
-          </button>
-        ))}
+      <div className="photo-cropper__toolbar">
+        <div className="segmented segmented--compact" role="group" aria-label="Crop shape">
+          {(['slab', 'card', 'manual'] as const).map((option) => (
+            <button
+              key={option}
+              type="button"
+              className={`segmented__option${shape === option ? ' segmented__option--active' : ''}`}
+              aria-pressed={shape === option}
+              onClick={() => onShapeChange(option)}
+            >
+              {SHAPE_LABELS[option]}
+            </button>
+          ))}
+        </div>
+
+        <button type="button" className="button button--icon button--ghost photo-cropper__rotate" onClick={turn}>
+          <RotateIcon />
+          <span className="visually-hidden">Rotate 90°</span>
+        </button>
       </div>
 
       <div
@@ -281,9 +314,26 @@ export function PhotoCropper({ label, photo, shape, onShapeChange, onDone, onCan
         )}
       </div>
 
+      <div className="photo-cropper__slider">
+        <label className="photo-cropper__slider-label" htmlFor="photo-cropper-tilt">
+          <span className="muted">Straighten</span>
+          <span className="muted">{tilt > 0 ? '+' : ''}{tilt}°</span>
+        </label>
+        <input
+          id="photo-cropper-tilt"
+          type="range"
+          min={-MAX_TILT}
+          max={MAX_TILT}
+          step={0.5}
+          value={tilt}
+          onChange={(event) => setTilt(Number(event.target.value))}
+          // Double-clicking snaps back to level.
+          onDoubleClick={() => setTilt(0)}
+        />
+      </div>
       {!isManual && (
-        <label className="photo-cropper__zoom">
-          <span className="muted">Zoom</span>
+        <label className="photo-cropper__slider">
+          <span className="muted photo-cropper__slider-label">Zoom</span>
           <input
             type="range"
             min={1}

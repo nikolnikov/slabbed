@@ -80,6 +80,13 @@ export const FlipIcon = () => (
   </Icon>
 )
 
+export const RotateIcon = () => (
+  <Icon>
+    <path d="M23 4v6h-6" />
+    <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10" />
+  </Icon>
+)
+
 export const SparkleIcon = () => (
   <Icon>
     <path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z" />
