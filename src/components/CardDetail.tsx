@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { ApiError, api, imageUrl, thumbUrl, uploadCardPhoto } from '../api'
 import noCard from '../assets/no-card.webp'
-import { FlipIcon } from '../icons'
+import { EditIcon, FlipIcon, TrashIcon } from '../icons'
 import type { Card, CardInput } from '../types'
 import { formatGrade, gradeBadgeClass, photoSearchQueries, preloadImages } from '../utils'
 import { Modal } from './Modal'
@@ -122,6 +122,30 @@ export function CardDetail({ card, onClose, onUpdated, onDeleted, onEdit }: Card
           </span>
         )
       }
+      // Hidden while finding or cropping a photo, which have their own buttons.
+      actions={
+        !readOnly &&
+        !findingPhoto &&
+        !cropPhoto && (
+          <>
+            {onEdit && (
+              <button type="button" className="icon-button" aria-label="Edit" title="Edit" disabled={busy} onClick={onEdit}>
+                <EditIcon />
+              </button>
+            )}
+            <button
+              type="button"
+              className="icon-button icon-button--danger"
+              aria-label="Delete"
+              title="Delete"
+              disabled={busy}
+              onClick={remove}
+            >
+              <TrashIcon />
+            </button>
+          </>
+        )
+      }
       onClose={onClose}
     >
       {findingPhoto ? (
@@ -195,20 +219,10 @@ export function CardDetail({ card, onClose, onUpdated, onDeleted, onEdit }: Card
             )}
 
             {error && <p className="notice notice--error" role="alert">{error}</p>}
-            {!readOnly && (
+            {!readOnly && card.list === 'wishlist' && (
               <div className="card-detail__actions">
-                {card.list === 'wishlist' && (
-                  <button type="button" className="button button--primary" disabled={busy} onClick={moveToCollection}>
-                    Got it!
-                  </button>
-                )}
-                {onEdit && (
-                  <button type="button" className="button" disabled={busy} onClick={onEdit}>
-                    Edit
-                  </button>
-                )}
-                <button type="button" className="button button--danger" disabled={busy} onClick={remove}>
-                  Delete
+                <button type="button" className="button button--primary" disabled={busy} onClick={moveToCollection}>
+                  Got it!
                 </button>
               </div>
             )}

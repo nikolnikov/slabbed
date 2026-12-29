@@ -7,11 +7,13 @@ type ModalProps = {
   title: string
   /** Shown before the title in the header, e.g. a grade badge. */
   titleBadge?: ReactNode
+  /** Buttons shown in the header, just before the close button (e.g. Edit and Delete icon buttons). */
+  actions?: ReactNode
   onClose: () => void
   children: ReactNode
 }
 
-export function Modal({ title, titleBadge, onClose, children }: ModalProps) {
+export function Modal({ title, titleBadge, actions, onClose, children }: ModalProps) {
   useEffect(() => {
     const handleKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') onClose()
@@ -32,9 +34,12 @@ export function Modal({ title, titleBadge, onClose, children }: ModalProps) {
             {titleBadge}
             <span className="modal__title-text">{title}</span>
           </h2>
-          <button type="button" className="icon-button" aria-label="Close" onClick={onClose}>
-            <CloseIcon />
-          </button>
+          <div className="modal__actions">
+            {actions}
+            <button type="button" className="icon-button" aria-label="Close" onClick={onClose}>
+              <CloseIcon />
+            </button>
+          </div>
         </header>
         <div className="modal__body">{children}</div>
       </div>

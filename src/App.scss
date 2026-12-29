@@ -366,9 +366,20 @@ $tab-bar-height: 4rem;
     height: 1.3rem;
   }
 
-  @include hover {
+  @include hover(":not(:disabled)") {
     color: $color-text;
     background: $color-surface-raised;
+  }
+
+  &:disabled {
+    opacity: 0.55;
+    cursor: default;
+  }
+
+  &--danger {
+    @include hover(":not(:disabled)") {
+      color: $color-error;
+    }
   }
 }
 
@@ -915,6 +926,13 @@ select.field__input {
     text-overflow: ellipsis;
     white-space: nowrap;
   }
+}
+
+.modal__actions {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  flex-shrink: 0;
 }
 
 .modal__body {
