@@ -460,6 +460,16 @@ type IdentifiedCard = {
   certNumber: string | null
 }
 
+// Label wording is hyphenated ("NM-MT 8", "EX-MT 6", "VG-EX 4"), however it was typed or read:
+// "NM - MT", "NM MT" and "NM-MT +" all become "NM-MT" / "NM-MT+". "GEM MT 10" keeps its space.
+const formatGradeLabel = (label: string | null): string | null =>
+  label &&
+  label
+    .replace(/\b(NM|EX|VG)\s*-?\s*(MT|EX)\b/gi, '$1-$2')
+    .replace(/\s+\+/g, '+')
+    .replace(/\s{2,}/g, ' ')
+    .trim()
+
 // Models sometimes drop the number ("MINT" for "MINT 9") or echo the grader ("PSA").
 const gradeLabelWithNumber = (label: string | null, grade: unknown): string | null => {
   if (!label || /^(psa|bgs|sgc|tag|cgc)$/i.test(label)) return typeof grade === 'number' ? null : label
@@ -509,7 +519,7 @@ const cleanIdentified = (card: IdentifiedCard): IdentifiedCard => {
     isGraded: card.isGraded === true,
     grader: normalizeGrader(card.grader),
     grade: typeof card.grade === 'number' && Number.isFinite(card.grade) ? card.grade : null,
-    gradeLabel: gradeLabelWithNumber(str(card.gradeLabel, 50), card.grade),
+    gradeLabel: formatGradeLabel(gradeLabelWithNumber(str(card.gradeLabel, 50), card.grade)),
     certNumber: certNumber && certNumber.length >= 5 ? certNumber : null,
   }
 }
@@ -599,7 +609,7 @@ const parseCardInput = (body: Record<string, unknown>): CardFields => {
     grader: body.isGraded === false ? null : normalizeGrader(body.grader),
     cert_number: certNumber,
     grade: num(body.grade),
-    grade_label: text(body.gradeLabel, 50),
+    grade_label: formatGradeLabel(text(body.gradeLabel, 50)),
     sport: text(body.sport, 50),
     year: text(body.year, 20),
     brand: text(body.brand),
